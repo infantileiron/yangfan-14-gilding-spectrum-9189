@@ -31,6 +31,7 @@
     {"key": "spectrum_3_pct", "label": "参考谱 3 比例 %"},
     {"key": "worst_band_nm", "label": "最大残差波段 nm"},
     {"key": "residual_pp", "label": "最大残差 百分点"},
+    {"key": "range_bands_nm", "label": "超量程波段 nm"},
     {"key": "decision", "label": "复测路线"}
   ],
   "chart": {"key": "residual_pp", "label": "各样片最大重构残差（百分点）"},

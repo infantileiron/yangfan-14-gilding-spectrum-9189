@@ -37,6 +37,12 @@
 
 计算参数为 **单波段复测门槛（百分点）**，取值 2.0 至 25.0，默认 7.0。在 `POST /api/runs` 的 JSON 中使用 `parameter` 字段传入。
 
+## 超量程读数与补测口径
+
+比色仪量程上限为 95%（反射率）。读数超出量程的波段按量程上限到 100% 的区间处理：逐一核对区间端点的全部读数组合，只有每种组合都得到同一条复测路线，该片才按此路线定线并允许签发；组合结论不一致的样片标为「超量程待补测」，须补测定线后才能签发。结果中的残差与光谱比例取自各组合中残差最大的组合。
+
+补测读数按样本逐波段入档并记录采样时间：同一波段仅当新记录采样时间更晚时才覆盖，采样时间相同或更早的迟到记录不覆盖已存档读数。新读数入档后，涉及样本的旧计算结果立即失效，不能据以签发；重算期间同批其他补样照常签发。重新提交计算时自动并入各波段最新补测读数。已签发的交接单保留签发当时的复测路线与判定依据（复测门槛、最大残差、超量程波段），不随后续重算变化。
+
 ## 一次当班交接
 
 1. 08:40 检测员交出砚光_金箔补样六波段_2026-11-25.csv。
@@ -76,11 +82,13 @@ API 使用 `http://127.0.0.1:19453`，接口定义为 `/openapi.json`。数据�
 | 获取 JWT | `POST /api/auth/login` | JSON 包含 `email` 和 `password`。后续请求传 `Authorization: Bearer <token>` |
 | 查看数据 | `GET /api/datasets` | 返回数据版本与校验和。附加 `/{dataset_id}/csv` 下载有效 CSV 样板 |
 | 导入数据 | `POST /api/datasets` | JSON 包含 `name` 与完整 CSV 字符串 `csv` |
+| 提交补测读数 | `POST /api/datasets/{dataset_id}/remeasurements` | JSON 包含 `sample_id` 与 `readings`；`readings` 按波段字段给出 `value` 与 ISO 8601 `sampled_at`，按各波段最新采样时间合并 |
+| 查看补测记录 | `GET /api/datasets/{dataset_id}/remeasurements` | 返回该数据版本已合并的补测读数与最近入档时间 |
 | 创建计算 | `POST /api/runs` | JSON 包含 `dataset_id`、`label`、`parameter`，返回计算 ID |
 | 取结果 | `GET /api/runs/{run_id}` | 等待 `succeeded` 或 `failed`，完成后附加 `/csv` 下载结果 |
-| 查业务交接建议 | `GET /api/domain/spectrum-review/{run_id}` | 返回项目专用的工位、样本或处置摘要 |
-| 签审 | `POST /api/runs/{run_id}/review` | JSON 包含 `decision`、`samples`、`note` |
-| 下载交接单 | `GET /api/runs/{run_id}/handoff.csv` | 签发后可下载，包含选中样本与交接记录 |
+| 查业务交接建议 | `GET /api/domain/spectrum-review/{run_id}` | 返回项目专用的工位、样本或处置摘要；`stale_samples` 列出已有新读数入档、旧结果失效的样本 |
+| 签审 | `POST /api/runs/{run_id}/review` | JSON 包含 `decision`、`samples`、`note`；签发时拦截已失效样本与超量程未定线样本，并留存当时路线与判定依据快照 |
+| 下载交接单 | `GET /api/runs/{run_id}/handoff.csv` | 签发后可下载，内容为签发时的快照，不随重算变化 |
 | 查审计 | `GET /api/audit` | 最近 100 条业务变更 |
 
 可用 Python 标准库解析登录返回的 JWT：
@@ -99,6 +107,8 @@ curl -fsS "$API/api/datasets" -H "Authorization: Bearer $TOKEN"
 - `backend/src/routes`、`controllers`、`services` 处理 HTTP、数据版本、异步执行、签审、导出和审计。
 - `backend/src/models`、`schemas` 定义持久化和接口数据。角色 `analyst/reviewer/viewer`、任务状态 `queued/running/succeeded/failed`、决定 `approve/hold` 定义在 `backend/src/constants/workflow.py`，被路由、worker、请求模型和数据模型使用。
 - `backend/migrations/bootstrap.py` 初始化数据库表。修改代码后可执行 `docker compose up -d --build --wait` 重新装载。
+- 本次升级为 `reviews` 增加 `snapshot` 列并新增 `remeasurements` 表。初始化脚本只建新表不改旧表；已有数据卷请执行 `docker compose down -v --remove-orphans` 后重建（演示数据会重新初始化），或手动执行 `ALTER TABLE reviews ADD COLUMN snapshot JSON NULL;`。
+- 纯逻辑单元测试（超量程区间核对、补测合并、分解接线）不依赖第三方包：`python3 -I backend/tests/test_range_check.py` 与 `python3 -I backend/tests/test_analyze_wiring.py`。
 - 本地开发可以先用 Compose 单独启动 `db` 和 `redis`，再在 `backend` 中按 `requirements.txt` 安装 Python 3.11 依赖。通过 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`、`JWT_ISSUER` 和可写的 `ARTIFACTS_DIR` 配置进程，运行 `uvicorn src.main:app --port 8000` 与 `python -m src.worker`。开发机的 Redis 可使用本地实例或为容器配置临时回环端口。
 - `docker compose down` 停止本项目服务并保留数据卷。需要清空模拟数据时手动执行 `docker compose down -v --remove-orphans`。
 - 业务示例均为模拟数据。模型输出供交接与现场复核。项目授权沿用工作区及交付方约定。

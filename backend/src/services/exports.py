@@ -29,12 +29,19 @@ def signed_download(run_id):
         review = reviews.lookup(db, run_id)
         if review is None or review.decision != Decision.APPROVE.value:
             raise HTTPException(409, "复核员签发后才能下载交接单。")
-        selected = set(review.samples)
+        if review.snapshot:
+            # 已签发的交接单保留签发当时的路线和判定依据，不随后续重算变化。
+            source = review.snapshot["rows"]
+        else:
+            selected = set(review.samples)
+            source = [row for row in run.result["rows"] if row["sample_id"] in selected]
+        keys = result_keys()
         rows = [
-            {**row, "reviewer": review.reviewer, "review_note": review.note}
-            for row in run.result["rows"] if row["sample_id"] in selected
+            # 兼容升级前的旧结果：补齐新增导出列。
+            {**{key: "" for key in keys}, **row, "reviewer": review.reviewer, "review_note": review.note}
+            for row in source
         ]
-        contents = render_csv(rows, result_keys() + ["reviewer", "review_note"], protect=True)
+        contents = render_csv(rows, keys + ["reviewer", "review_note"], protect=True)
         return Response(
             "\ufeff" + contents,
             media_type="text/csv",

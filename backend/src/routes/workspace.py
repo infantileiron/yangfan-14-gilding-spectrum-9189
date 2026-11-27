@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends
 from src.business.profile import PROFILE
 from src.controllers import workspace
 from src.routes.dependencies import analyst, current_account, reviewer
-from src.schemas.requests import Import, ReviewRequest, RunRequest
-from src.services import audit, datasets, exports, reviews, runs
+from src.schemas.requests import Import, RemeasureRequest, ReviewRequest, RunRequest
+from src.services import audit, datasets, exports, remeasure, reviews, runs
 
 router = APIRouter(dependencies=[Depends(current_account)])
 
@@ -26,6 +26,16 @@ def import_dataset(body: Import, account=Depends(analyst)):
 
 router.add_api_route("/datasets/{dataset_id}", workspace.dataset_details, methods=["GET"])
 router.add_api_route("/datasets/{dataset_id}/csv", workspace.dataset_csv, methods=["GET"])
+
+
+@router.post("/datasets/{dataset_id}/remeasurements")
+def submit_remeasurement(dataset_id: str, body: RemeasureRequest, account=Depends(analyst)):
+    return remeasure.archive(dataset_id, body, account.email)
+
+
+@router.get("/datasets/{dataset_id}/remeasurements")
+def list_remeasurements(dataset_id: str):
+    return remeasure.list_for(dataset_id)
 
 
 @router.get("/runs")

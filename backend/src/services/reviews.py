@@ -2,11 +2,12 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from src.business.review import PENDING
 from src.config.settings import Session
 from src.constants.workflow import Decision, Stage
 from src.models.review import Review
 from src.schemas.resources import review_view
-from src.services import runs
+from src.services import remeasure, runs
 from src.services.audit import record
 
 
@@ -30,9 +31,26 @@ def sign(run_id, body, reviewer):
         samples = list(dict.fromkeys(body.samples))
         if set(samples) - valid:
             raise HTTPException(422, "签审样本不属于这次计算。")
-        if body.decision == Decision.APPROVE and not samples:
-            raise HTTPException(422, "签发至少需要勾选一条结果。")
-        review = Review(run_id=run_id, decision=body.decision.value, samples=samples, note=body.note, reviewer=reviewer)
+        snapshot = None
+        if body.decision == Decision.APPROVE:
+            if not samples:
+                raise HTTPException(422, "签发至少需要勾选一条结果。")
+            stale = remeasure.stale_samples(db, run)
+            blocked = [sample for sample in samples if sample in stale]
+            if blocked:
+                raise HTTPException(409, f"样本 {'、'.join(blocked)} 已有新读数入档，旧结果失效。请按最新计算结果签发。")
+            pending = {row["sample_id"] for row in run.result["rows"] if row["decision"] == PENDING}
+            undecided = [sample for sample in samples if sample in pending]
+            if undecided:
+                raise HTTPException(422, f"样本 {'、'.join(undecided)} 的超量程区间未得到一致复测路线，须补测定线后才能签发。")
+            selected = set(samples)
+            snapshot = {
+                "dataset_id": run.dataset_id,
+                "parameter": run.parameter,
+                "rows": [row for row in run.result["rows"] if row["sample_id"] in selected],
+            }
+        review = Review(run_id=run_id, decision=body.decision.value, samples=samples, note=body.note,
+                        reviewer=reviewer, snapshot=snapshot)
         db.add(review)
         record(db, reviewer, f"review_{body.decision.value}", run_id)
         try:

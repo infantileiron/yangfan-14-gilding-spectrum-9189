@@ -1,13 +1,12 @@
-import numpy as np
-
 from .spectra import BANDS_NM
 
 RECHECK = "全波段复测"
 TRIAL = "二次试贴"
+PENDING = "超量程待补测"
 
 
 def classify_candidate(row, shares, residual, threshold):
-    peak = int(np.argmax(np.abs(residual)))
+    peak = max(range(len(residual)), key=lambda index: abs(residual[index]))
     error = abs(float(residual[peak]))
     return {
         "sample_id": row["sample_id"],
@@ -30,6 +29,6 @@ def review_sheet(result):
                  "residual_pp": row["residual_pp"]}
                 for row in rows if row["decision"] == decision
             ]
-            for decision in (RECHECK, TRIAL)
+            for decision in (RECHECK, PENDING, TRIAL)
         },
     }

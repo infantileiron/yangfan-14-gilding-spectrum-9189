@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 
 from src.config.settings import Session
 from src.constants.workflow import Stage
+from src.services.remeasure import stale_samples
 from src.services.runs import require
 
 from .review import review_sheet
@@ -15,4 +16,4 @@ def spectrum_review(run_id: str):
         run = require(db, run_id)
         if run.status != Stage.SUCCEEDED.value:
             raise HTTPException(409, "分解完成后才能生成光谱复测单。")
-        return {"run_id": run_id, **review_sheet(run.result)}
+        return {"run_id": run_id, "stale_samples": sorted(stale_samples(db, run)), **review_sheet(run.result)}

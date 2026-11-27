@@ -7,10 +7,12 @@ from sqlalchemy import and_, or_, select, update
 
 from src.business.algorithm import analyze
 from src.business.profile import PROFILE
+from src.business.remeasure import apply_remeasurements
 from src.config.settings import ARTIFACTS, Session
 from src.constants.workflow import Stage
 from src.models.base import new_id, utcnow
 from src.models.dataset import Dataset
+from src.models.remeasure import Remeasurement
 from src.models.run import Run
 from src.services.audit import record
 from src.services.exports import result_keys
@@ -43,7 +45,9 @@ def claim():
         run.started_at = utcnow()
         run.attempts += 1
         dataset = db.get(Dataset, run.dataset_id)
-        return run.id, run.lease, run.parameter, dataset.rows
+        remeasurements = db.scalars(select(Remeasurement).where(Remeasurement.dataset_id == dataset.id)).all()
+        rows, remeasured = apply_remeasurements(dataset.rows, remeasurements)
+        return run.id, run.lease, run.parameter, rows, remeasured
 
 
 def verify_result(result):
@@ -62,12 +66,14 @@ def verify_result(result):
 
 
 def execute(job):
-    run_id, lease, parameter, rows = job
+    run_id, lease, parameter, rows, remeasured = job
     artifact = None
     result = None
     error = None
     try:
         result = verify_result(analyze(rows, parameter))
+        if remeasured:
+            result["notes"] = [*result["notes"], f"已按各波段最新采样时间并入 {len(remeasured)} 片补样的补测读数。"]
         artifact = f"{run_id}-{lease}.csv"
         path = ARTIFACTS / artifact
         temporary = path.with_suffix(".tmp")
